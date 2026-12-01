@@ -381,13 +381,177 @@ function creatorTax(netProfit, status) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 6b. STATE INCOME TAX (2026, US)                                     */
+/* ------------------------------------------------------------------ */
+/*
+ * State tax data. Three model tiers:
+ *   - 9 no-income-tax states -> flat 0
+ *   - CA and NY -> exact 2026 brackets (highest-tax, most-searched states)
+ *   - flat-tax states -> official 2026 flat rate
+ *   - other progressive states -> effective-rate approximation at $100k
+ *     (clearly labelled "estimate" in the UI; not tax advice)
+ */
+
+var STATE_TAX = {
+  // --- No individual income tax ---
+  'TX': { name: 'Texas',          flat: 0 },
+  'FL': { name: 'Florida',        flat: 0 },
+  'NV': { name: 'Nevada',         flat: 0 },
+  'WA': { name: 'Washington',     flat: 0 },
+  'TN': { name: 'Tennessee',      flat: 0 },
+  'SD': { name: 'South Dakota',   flat: 0 },
+  'NH': { name: 'New Hampshire',  flat: 0 },
+  'AK': { name: 'Alaska',         flat: 0 },
+  'WY': { name: 'Wyoming',        flat: 0 },
+
+  // --- Exact brackets (single; MFJ thresholds ~= 2x single) ---
+  'CA': {
+    name: 'California', stdSingle: 5540, stdMfj: 11080,
+    brackets: [
+      [1, 10756], [2, 25499], [4, 40245], [6, 55866], [8, 70606],
+      [9.3, 360659], [10.3, 432787], [11.3, 721314], [12.3, Infinity]
+    ],
+    surcharge: { rate: 1, over: 1000000 }
+  },
+  'NY': {
+    name: 'New York', stdSingle: 8000, stdMfj: 16050,
+    brackets: [
+      [4, 8500], [4.5, 11700], [5.25, 13900], [5.9, 80650],
+      [6.45, 215400], [6.65, 1077550], [6.85, 5000000],
+      [9.65, 25000000], [10.9, Infinity]
+    ]
+  },
+
+  // --- Flat-tax states (official 2026 rate) ---
+  'IL': { name: 'Illinois',       flat: 4.95 },
+  'PA': { name: 'Pennsylvania',   flat: 3.07 },
+  'CO': { name: 'Colorado',       flat: 4.4 },
+  'MI': { name: 'Michigan',       flat: 4.25 },
+  'NC': { name: 'North Carolina', flat: 3.99 },
+  'GA': { name: 'Georgia',        flat: 4.99 },
+  'AZ': { name: 'Arizona',        flat: 2.5 },
+  'IN': { name: 'Indiana',        flat: 2.95 },
+  'UT': { name: 'Utah',           flat: 4.45 },
+  'KY': { name: 'Kentucky',       flat: 3.5 },
+  'MA': { name: 'Massachusetts',  flat: 5 },
+  'ID': { name: 'Idaho',          flat: 5.3 },
+  'LA': { name: 'Louisiana',      flat: 3 },
+  'MS': { name: 'Mississippi',    flat: 4 },
+  'OH': { name: 'Ohio',           flat: 2.75 },
+
+  // --- Progressive states (effective-rate approx at $100k) ---
+  'HI': { name: 'Hawaii',         effRate: 6.07 },
+  'DC': { name: 'Washington D.C.', effRate: 5.53 },
+  'NJ': { name: 'New Jersey',     effRate: 4.18 },
+  'OR': { name: 'Oregon',         effRate: 8.18 },
+  'MN': { name: 'Minnesota',      effRate: 5.28 },
+  'VT': { name: 'Vermont',        effRate: 4.14 },
+  'WI': { name: 'Wisconsin',      effRate: 4.43 },
+  'ME': { name: 'Maine',          effRate: 5.65 },
+  'CT': { name: 'Connecticut',    effRate: 4.75 },
+  'DE': { name: 'Delaware',       effRate: 5.37 },
+  'MD': { name: 'Maryland',       effRate: 4.39 },
+  'RI': { name: 'Rhode Island',   effRate: 3.15 },
+  'NM': { name: 'New Mexico',     effRate: 3.57 },
+  'VA': { name: 'Virginia',       effRate: 4.94 },
+  'MT': { name: 'Montana',        effRate: 4.29 },
+  'KS': { name: 'Kansas',         effRate: 4.78 },
+  'SC': { name: 'South Carolina', effRate: 3.81 },
+  'AL': { name: 'Alabama',        effRate: 4.74 },
+  'MO': { name: 'Missouri',       effRate: 3.76 },
+  'WV': { name: 'West Virginia',  effRate: 3.69 },
+  'NE': { name: 'Nebraska',       effRate: 3.85 },
+  'OK': { name: 'Oklahoma',       effRate: 3.95 },
+  'IA': { name: 'Iowa',           effRate: 3.19 },
+  'AR': { name: 'Arkansas',       effRate: 3.24 },
+  'ND': { name: 'North Dakota',   effRate: 0.69 }
+};
+
+/* Sorted state list for <select> dropdowns. */
+var STATE_ORDER = [
+  'CA','NY','TX','FL','WA','NV','NJ','IL','PA','OR','MN','MA','CO','MI','NC',
+  'GA','AZ','IN','UT','VA','HI','MD','CT','DE','WI','VT','ME','RI','NM','MT',
+  'KS','SC','AL','MO','WV','NE','OK','IA','AR','KY','ID','LA','MS','OH','ND',
+  'TN','SD','NH','AK','WY','DC'
+];
+
+/*
+ * stateTaxCalc(stateKey, netProfit, status)
+ * Returns { state, stateKey, tax, taxable, rate, method }.
+ * method: 'none' | 'flat' | 'brackets' | 'effective'
+ */
+function stateTaxCalc(stateKey, netProfit, status) {
+  var st = STATE_TAX[stateKey];
+  if (!st || isNaN(netProfit) || netProfit < 0) return null;
+  var isMfj = (status === 'mfj');
+
+  if (st.flat !== undefined) {
+    var tax = netProfit * st.flat / 100;
+    return { state: st.name, stateKey: stateKey, tax: tax, taxable: netProfit, rate: st.flat, method: (st.flat === 0 ? 'none' : 'flat') };
+  }
+
+  if (st.brackets) {
+    var std = isMfj ? (st.stdMfj || st.stdSingle * 2) : st.stdSingle;
+    var taxable = netProfit - std;
+    if (taxable < 0) taxable = 0;
+    var t = 0, prev = 0;
+    for (var i = 0; i < st.brackets.length; i++) {
+      var b = st.brackets[i];
+      var rate = b[0];
+      var top = isMfj ? b[1] * 2 : b[1];
+      if (top === Infinity) {
+        if (taxable > prev) t += (taxable - prev) * rate / 100;
+        break;
+      }
+      if (taxable > prev) {
+        var slice = Math.min(taxable, top) - prev;
+        if (slice > 0) t += slice * rate / 100;
+      }
+      prev = top;
+    }
+    if (st.surcharge && taxable > st.surcharge.over) {
+      t += (taxable - st.surcharge.over) * st.surcharge.rate / 100;
+    }
+    var eff = netProfit > 0 ? (t / netProfit * 100) : 0;
+    return { state: st.name, stateKey: stateKey, tax: t, taxable: taxable, rate: eff, method: 'brackets' };
+  }
+
+  if (st.effRate !== undefined) {
+    var tax2 = netProfit * st.effRate / 100;
+    return { state: st.name, stateKey: stateKey, tax: tax2, taxable: netProfit, rate: st.effRate, method: 'effective' };
+  }
+
+  return null;
+}
+
+/* Federal + state combined estimate. */
+function combinedTax(netProfit, status, stateKey) {
+  var fed = creatorTax(netProfit, status);
+  var st = stateKey ? stateTaxCalc(stateKey, netProfit, status) : null;
+  var stateTax = st ? st.tax : 0;
+  var total = fed.totalTax + stateTax;
+  return {
+    net: netProfit,
+    federal: fed.totalTax,
+    state: stateTax,
+    total: total,
+    takeHome: netProfit - total,
+    effectiveRate: netProfit > 0 ? (total / netProfit * 100) : 0,
+    federalDetail: fed,
+    stateDetail: st
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* 7. EXPOSE (for node checks + browser)                               */
 /* ------------------------------------------------------------------ */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     GAME_TAX: GAME_TAX, BRIDGE_RATES: BRIDGE_RATES, TAX_2026: TAX_2026,
+    STATE_TAX: STATE_TAX, STATE_ORDER: STATE_ORDER,
     sellTaxCalc: sellTaxCalc, sellPriceForNet: sellPriceForNet,
     goldToUsd: goldToUsd, farmingCalc: farmingCalc, creatorTax: creatorTax,
+    stateTaxCalc: stateTaxCalc, combinedTax: combinedTax,
     fmt: fmt, money: money, pct: pct, fmtInt: fmtInt
   };
 }
