@@ -1,6 +1,6 @@
 # Game Tax Calculator
 
-Exact in-game **market-tax**, **gold-to-USD**, **gold-farming**, and **streamer income-tax** calculations for the biggest MMO and live-service economies. No build step — a single vanilla-JavaScript file that runs in the browser and in Node.
+Exact in-game **market-tax**, **gold-to-USD**, **gold-farming**, and **streamer income-tax** (federal + all 50 US states) calculations for the biggest MMO and live-service economies. No build step — a single vanilla-JavaScript file that runs in the browser and in Node.
 
 Live site: **[gametax.online](https://gametax.online/)** — a free calculator for WoW, EVE Online, FFXIV, Guild Wars 2, Albion Online, and Old School RuneScape.
 
@@ -17,7 +17,7 @@ Most "gold to dollar" and "how much do I lose to tax" answers online are rough g
 | **Albion Online** | 8% sales tax (4% with premium) + 2.5% order fee |
 | **OSRS** | 1% Grand Exchange tax, capped at 5M gp |
 
-It also models the **official currency bridge** (WoW Token, PLEX, Bond) to convert in-game gold into real USD, and a full **US federal self-employment + income tax** estimator for streamers and content creators (2026 brackets, 15.3% SE tax, QBI deduction).
+It also models the **official currency bridge** (WoW Token, PLEX, Bond) to convert in-game gold into real USD, and a full **US self-employment + income tax** estimator for streamers and content creators (2026 brackets, 15.3% SE tax, QBI deduction) — plus **state income tax for all 50 states + DC**, with exact 2026 brackets for California (13.3% top rate) and New York.
 
 ## API
 
@@ -45,6 +45,12 @@ tax.farmingCalc('osrs', 2000000); // -> { hourlyUsd, monthlyUsd, ... }
 
 // Streamer income tax (US federal, 2026)
 tax.creatorTax(80000, 'single');  // -> { totalTax: 16647, takeHome: 63353, ... }
+
+// State income tax (California, exact 2026 brackets)
+tax.stateTaxCalc('CA', 80000, 'single');   // -> { tax: 3467, rate: 4.33, ... }
+
+// Federal + state combined
+tax.combinedTax(80000, 'single', 'CA');    // -> { federal: 16647, state: 3467, total: 20115, ... }
 ```
 
 ## Data
@@ -53,6 +59,7 @@ tax.creatorTax(80000, 'single');  // -> { totalTax: 16647, takeHome: 63353, ... 
 - `BRIDGE_RATES` — official cash↔gold bridge reference rates (floating; override per call).
 - `TAX_2026` — US federal income brackets + standard deduction.
 - `SE_2026` / `QBI_2026` — self-employment and QBI deduction parameters.
+- `STATE_TAX` — state income tax for all 50 states + DC (no-tax states, flat states, exact CA/NY brackets, effective-rate approximations for the rest).
 
 Tax figures are snapshots and should be treated as estimates. Always confirm against the current in-game rules and a licensed tax professional.
 
